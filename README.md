@@ -5,7 +5,7 @@ Ubuntu VPS di belakang Nginx + MySQL 8.0. Status pengerjaan bertahap:
 
 - [x] **Bagian 1** — Struktur proyek, `schema.sql`, `.env.example`, Nginx + systemd
 - [x] **Bagian 2** — `main.go`, `auth_handler.go`, `session_middleware.go`, `sync_handler.go`, `gemini_service.go` (+ config/model/repository/service/nutrition handler pendukung)
-- [ ] **Bagian 3** — Skrip deploy VPS / panduan rilis *(menyusul bila diminta)*
+- [x] **Bagian 3** — Skrip deploy VPS: `bootstrap-vps.sh`, `deploy.sh`, `rollback.sh`, `backup-db.sh`
 
 ## Keputusan stack (Bagian 1)
 
@@ -25,7 +25,7 @@ Ubuntu VPS di belakang Nginx + MySQL 8.0. Status pengerjaan bertahap:
 
 ```
 be-gymrat/
-├── .env.example                 # semua variabel environment (tanpa nilai asli)
+├── .env.example                 # semua variabel environment aplikasi + deploy
 ├── .gitignore
 ├── Makefile                     # build / run / tidy / vet / migrate-up
 ├── README.md
@@ -45,10 +45,15 @@ be-gymrat/
 ├── deploy/
 │   ├── nginx/
 │   │   ├── 00-rate-limit.conf   # WAJIB di http{}: limit_req_zone + limit_conn_zone
-│   │   └── gymrat.conf          # server block 80->443, proxy, 2 MB, timeout, header keamanan
+│   │   ├── gymrat.conf          # server block HTTPS production (deploy.sh mengganti domain placeholder)
+│   │   └── gymrat-http.conf     # server block HTTP-only untuk mode SKIP_TLS=1
 │   └── systemd/
 │       └── gymrat.service       # unit systemd + hardening
-└── scripts/                     # (kosong — skrip deploy menyusul)
+└── scripts/
+    ├── bootstrap-vps.sh         # sekali di VPS baru: deps, Go, MySQL, firewall, TLS
+    ├── deploy.sh                # update rutin: build, migrate, pasang, restart, rollback bila gagal
+    ├── rollback.sh              # rollback binary manual ke backup terakhir
+    └── backup-db.sh             # mysqldump terkompresi + retensi (untuk cron harian)
 ```
 
 ## Skema database (`schema.sql`)
@@ -80,7 +85,47 @@ Detail lengkap + alasan tiap keputusan ada sebagai komentar di dalam `schema.sql
 Setiap respons sukses dari endpoint ber-auth disertai header `X-Session-Extended: true`
 karena sesi baru saja diperpanjang 7 hari oleh middleware.
 
-## Persiapan VPS (ringkasan Bagian 1)
+## Deploy VPS dengan skrip (Bagian 3)
+
+Alurnya dua tahap: **bootstrap sekali** menyiapkan fondasi VPS, **deploy**
+berulang hanya mengganti binary. Keduanya dijalankan sebagai root *di VPS*,
+dari salinan source repo (script menyalinnya sendiri ke `/opt/gymrat` bila
+dijalankan dari folder lain; `.env` di server tidak pernah ditimpa).
+
+| Skrip | Kapan | Isi |
+|---|---|---|
+| `scripts/bootstrap-vps.sh` | Sekali di VPS baru | Install nginx/MySQL/certbot/ufw + Go ≥1.22 (tarball resmi terverifikasi SHA-256), user `gymrat`, database+user MySQL (bind localhost), firewall SSH+Nginx saja, sertifikat Let's Encrypt, server block HTTPS |
+| `scripts/deploy.sh` | Setiap update kode | `go vet` + build binary sementara → migrate `schema.sql` → pasang systemd+Nginx (`nginx -t`) → backup binary lama → ganti atomik (`mv`) → restart → health-check; gagal = rollback otomatis |
+| `scripts/rollback.sh` | Rollback manual | Pasang binary backup terbaru (atau path tertentu), restart, health-check |
+| `scripts/backup-db.sh` | Harian via cron | `mysqldump` gzip terverifikasi ke `backups/db/` (600), retensi 7 hari |
+
+```bash
+# Pertama kali (DNS domain harus sudah menunjuk ke VPS):
+sudo DEPLOY_DOMAIN=gym.example.com CERTBOT_EMAIL=email-kamu@domain.com bash scripts/bootstrap-vps.sh
+nano /opt/gymrat/.env   # isi GOOGLE_CLIENT_ID, ALLOWED_EMAIL, GEMINI_API_KEY (DB password sudah terisi bootstrap)
+sudo bash scripts/deploy.sh
+curl https://gym.example.com/health
+
+# Tanpa domain/TLS dulu (uji awal dari IP):
+sudo SKIP_TLS=1 bash scripts/bootstrap-vps.sh
+sudo SKIP_TLS=1 bash scripts/deploy.sh
+
+# Update berikutnya: perbarui source di VPS (git pull / upload), lalu:
+sudo bash scripts/deploy.sh
+
+# Rollback & backup:
+sudo bash scripts/rollback.sh
+sudo bash scripts/backup-db.sh
+echo '0 2 * * * root /opt/gymrat/scripts/backup-db.sh >> /var/log/gymrat-backup.log 2>&1' \
+  | sudo tee /etc/cron.d/gymrat-backup
+```
+
+Keamanan bawaan skrip: `.env` selalu `chmod 600` milik user `gymrat`; password
+MySQL tidak pernah ditulis di baris perintah/log (prompt `read -s` atau acak
+yang hanya disimpan di `MYSQL_DSN`); binary lama selalu dibackup bertimestamp
+sebelum diganti; `nginx -t` wajib lulus sebelum binary baru dipasang.
+
+## Persiapan VPS manual (fallback tanpa skrip)
 
 ```bash
 # 1. MySQL + database/user (sekali ini login sebagai root)
@@ -117,6 +162,8 @@ make run               # development lokal (development membaca .env di folder i
 make build             # binary statis production di bin/gymrat-server
 ```
 
-Di VPS, binary yang sama dijalankan systemd (`deploy/systemd/gymrat.service`)
-dengan `EnvironmentFile=/opt/gymrat/.env`; skema diterapkan sekali dengan
-`schema.sql` seperti pada bagian Persiapan VPS di atas.
+Di VPS, `scripts/deploy.sh` membangun binary yang sama langsung di server,
+memasangnya di `/opt/gymrat/bin/gymrat-server`, dan menjalankannya lewat
+systemd (`deploy/systemd/gymrat.service`) dengan
+`EnvironmentFile=/opt/gymrat/.env`. Cara manual tanpa skrip ada di bagian
+Persiapan VPS manual di atas.
