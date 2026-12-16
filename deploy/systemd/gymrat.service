@@ -1,0 +1,39 @@
+# Gym & Nutrition Tracker - systemd unit (Ubuntu VPS)
+# Pasang:
+#   sudo cp deploy/systemd/gymrat.service /etc/systemd/system/gymrat.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now gymrat
+#   journalctl -u gymrat -f
+# Asumsi: aplikasi di /opt/gymrat, binary di /opt/gymrat/bin/gymrat-server,
+# .env di /opt/gymrat/.env (chmod 600, pemilik user gymrat).
+
+[Unit]
+Description=Gym & Nutrition Tracker Backend (Go API)
+After=network-online.target mysql.service
+Wants=network-online.target
+Requires=mysql.service
+
+[Service]
+Type=simple
+User=gymrat
+Group=gymrat
+WorkingDirectory=/opt/gymrat
+EnvironmentFile=/opt/gymrat/.env
+ExecStart=/opt/gymrat/bin/gymrat-server
+Restart=on-failure
+RestartSec=3s
+TimeoutStopSec=15s
+LimitNOFILE=65535
+
+# Hardening: aplikasi personal ini tidak menulis file sama sekali
+# (foto hanya diteruskan ke Gemini, tidak disimpan di disk VPS).
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,21 @@
+# Secrets & env production (VPS)
+.env
+.env.*
+!.env.example
+
+# Binary hasil build
+/bin/
+gymrat-server
+*.exe
+
+# Log lokal
+*.log
+
+# Go workspace / cache lokal
+go.work
+go.work.sum
+
+# Sistem operasi / editor
+.DS_Store
+.idea/
+.vscode/
