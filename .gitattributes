@@ -1,0 +1,4 @@
+# Skrip shell & Makefile berjalan di VPS Linux — CRLF dari autocrlf Windows
+# akan merusak bash ("$'\r': command not found") dan recipe Makefile.
+*.sh text eol=lf
+Makefile text eol=lf

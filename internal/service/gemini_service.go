@@ -76,10 +76,11 @@ type geminiContent struct {
 	Parts []geminiPart `json:"parts"`
 }
 
+// generationConfig untuk Gemini 3.x: parameter sampling lama
+// (temperature/top_p/top_k) tidak lagi dipakai — jangan kirim.
 type geminiGenerationConfig struct {
-	Temperature      float64 `json:"temperature"`
-	MaxOutputTokens  int     `json:"maxOutputTokens,omitempty"`
-	ResponseMimeType string  `json:"responseMimeType,omitempty"`
+	MaxOutputTokens  int    `json:"maxOutputTokens,omitempty"`
+	ResponseMimeType string `json:"responseMimeType,omitempty"`
 }
 
 type geminiRequest struct {
@@ -123,7 +124,6 @@ func (s *GeminiService) Analyze(ctx context.Context, image []byte) (*model.Gemin
 			}},
 		}}},
 		GenerationConfig: geminiGenerationConfig{
-			Temperature:      0.2,
 			MaxOutputTokens:  2048,
 			ResponseMimeType: "application/json",
 		},
