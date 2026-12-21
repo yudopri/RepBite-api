@@ -76,7 +76,7 @@ Detail lengkap + alasan tiap keputusan ada sebagai komentar di dalam `schema.sql
 
 | Method | Endpoint | Auth | Keterangan |
 |---|---|---|---|
-| POST | `/api/auth/google` | — | Body `{"id_token":"..."}` → `{"session_token":"...","expires_at":"..."}`; email di luar whitelist → `403` |
+| POST | `/api/auth/google` | — | Body `{"id_token":"..."}` → `{"session_token":"...","expires_at":"...","user":{"id":"...","email":"...","name":"...","picture_url":"..."}}`; email di luar whitelist → `403` |
 | POST | `/api/sync/push` | Bearer | Batch UPSERT `splits, workout_days, exercises, workout_sessions, set_logs, food_presets, nutrition_logs` |
 | GET | `/api/sync/pull?since=<ISO8601>` | Bearer | Semua baris dengan `updated_at > since` (termasuk tombstone) |
 | POST | `/api/nutrition/analyze-photo` | Bearer | `multipart/form-data` field `image` ≤2 MB → Gemini JSON → simpan `nutrition_logs` → kembalikan JSON |

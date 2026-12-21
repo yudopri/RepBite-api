@@ -125,9 +125,19 @@ type GoogleLoginRequest struct {
 	IDToken string `json:"id_token"`
 }
 
+// GoogleLoginUser adalah profil user yang dikembalikan saat login agar
+// client bisa menyimpan user id lokal tanpa request tambahan.
+type GoogleLoginUser struct {
+	ID         string `json:"id"`
+	Email      string `json:"email,omitempty"`
+	Name       string `json:"name,omitempty"`
+	PictureURL string `json:"picture_url,omitempty"`
+}
+
 type GoogleLoginResponse struct {
-	SessionToken string    `json:"session_token"`
-	ExpiresAt    time.Time `json:"expires_at"`
+	SessionToken string          `json:"session_token"`
+	ExpiresAt    time.Time       `json:"expires_at"`
+	User         GoogleLoginUser `json:"user"`
 }
 
 // --- DTO sync --------------------------------------------------------------

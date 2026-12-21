@@ -94,6 +94,12 @@ func (s *AuthService) Login(ctx context.Context, idToken, userAgent, ipAddress s
 	return model.GoogleLoginResponse{
 		SessionToken: token,
 		ExpiresAt:    sess.ExpiresAt,
+		User: model.GoogleLoginUser{
+			ID:         userID,
+			Email:      email,
+			Name:       claims.Name,
+			PictureURL: claims.PictureURL,
+		},
 	}, nil
 }
 
