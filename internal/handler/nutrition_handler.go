@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gymrat/internal/middleware"
 	"gymrat/internal/model"
 	"gymrat/internal/service"
 )
@@ -23,7 +24,7 @@ type PhotoAnalyzer interface {
 
 // NutritionStore adalah kebutuhan handler dari repository.
 type NutritionStore interface {
-	CreateNutritionLogs(ctx context.Context, logs []model.NutritionLog) error
+	CreateNutritionLogs(ctx context.Context, userID string, logs []model.NutritionLog) error
 }
 
 type NutritionHandler struct {
@@ -51,6 +52,11 @@ func NewNutritionHandler(analyzer PhotoAnalyzer, store NutritionStore, logger *s
 // nutrition_logs disimpan per item makanan (source=photo_ai, raw analisis
 // ikut disimpan sebagai audit) -> 201 dengan logs + items + total.
 func (h *NutritionHandler) AnalyzePhoto(w http.ResponseWriter, r *http.Request) {
+	session, ok := middleware.SessionFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Sesi login tidak ditemukan.")
+		return
+	}
 	// Batas keras di level HTTP: body yang lebih besar ditolak saat dibaca,
 	// bukan setelah seluruhnya masuk memori.
 	r.Body = http.MaxBytesReader(w, r.Body, h.maxPhotoBytes)
@@ -159,7 +165,7 @@ func (h *NutritionHandler) AnalyzePhoto(w http.ResponseWriter, r *http.Request) 
 		})
 	}
 
-	if err := h.store.CreateNutritionLogs(r.Context(), logs); err != nil {
+	if err := h.store.CreateNutritionLogs(r.Context(), session.UserID, logs); err != nil {
 		h.logger.Error("store nutrition logs failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Hasil analisis gagal disimpan. Coba lagi nanti.")
 		return

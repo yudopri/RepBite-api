@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -48,7 +47,6 @@ func TestAuthServiceLoginReturnsUserProfile(t *testing.T) {
 			PictureURL: "https://example.com/a.png",
 		}},
 		store,
-		"owner@example.com",
 		7*24*time.Hour,
 	)
 
@@ -70,16 +68,19 @@ func TestAuthServiceLoginReturnsUserProfile(t *testing.T) {
 	}
 }
 
-func TestAuthServiceLoginRejectsNonWhitelistedEmail(t *testing.T) {
+func TestAuthServiceLoginCreatesUserForAnyGoogleEmail(t *testing.T) {
+	store := &fakeUserStore{userID: "user-uuid-1"}
 	svc := NewAuthService(
 		fakeValidator{claims: model.GoogleClaims{Email: "other@example.com"}},
-		&fakeUserStore{userID: "user-uuid-1"},
-		"owner@example.com",
+		store,
 		time.Hour,
 	)
 
-	_, err := svc.Login(context.Background(), "id-token", "agent", "127.0.0.1")
-	if !errors.Is(err, ErrEmailNotAllowed) {
-		t.Fatalf("err = %v, want ErrEmailNotAllowed", err)
+	resp, err := svc.Login(context.Background(), "id-token", "agent", "127.0.0.1")
+	if err != nil {
+		t.Fatalf("Login() error = %v", err)
+	}
+	if resp.User.Email != "other@example.com" {
+		t.Fatalf("User.Email = %q, want other@example.com", resp.User.Email)
 	}
 }

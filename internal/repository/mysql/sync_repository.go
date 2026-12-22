@@ -27,7 +27,8 @@ type querier interface {
 // Konflik diselesaikan Last-Writer-Wins per baris berdasarkan updated_at:
 // baris dari client hanya diterapkan bila updated_at-nya >= milik server.
 // Mengembalikan hitungan baris yang benar-benar diterapkan per tabel.
-func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, error) {
+func (s *Store) Push(ctx context.Context, userID string, data model.SyncPush) (map[string]int, error) {
+	userID = model.NormalizeUUID(userID)
 	counts := map[string]int{
 		"splits": 0, "workout_days": 0, "exercises": 0, "workout_sessions": 0,
 		"set_logs": 0, "food_presets": 0, "nutrition_logs": 0,
@@ -40,7 +41,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 	defer func() { _ = tx.Rollback() }()
 
 	for i := range data.Splits {
-		applied, err := upsertSplit(ctx, tx, &data.Splits[i])
+		applied, err := upsertSplit(ctx, tx, userID, &data.Splits[i])
 		if err != nil {
 			return nil, err
 		}
@@ -49,7 +50,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 		}
 	}
 	for i := range data.WorkoutDays {
-		applied, err := upsertWorkoutDay(ctx, tx, &data.WorkoutDays[i])
+		applied, err := upsertWorkoutDay(ctx, tx, userID, &data.WorkoutDays[i])
 		if err != nil {
 			return nil, err
 		}
@@ -58,7 +59,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 		}
 	}
 	for i := range data.Exercises {
-		applied, err := upsertExercise(ctx, tx, &data.Exercises[i])
+		applied, err := upsertExercise(ctx, tx, userID, &data.Exercises[i])
 		if err != nil {
 			return nil, err
 		}
@@ -67,7 +68,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 		}
 	}
 	for i := range data.WorkoutSessions {
-		applied, err := upsertWorkoutSession(ctx, tx, &data.WorkoutSessions[i])
+		applied, err := upsertWorkoutSession(ctx, tx, userID, &data.WorkoutSessions[i])
 		if err != nil {
 			return nil, err
 		}
@@ -76,7 +77,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 		}
 	}
 	for i := range data.SetLogs {
-		applied, err := upsertSetLog(ctx, tx, &data.SetLogs[i])
+		applied, err := upsertSetLog(ctx, tx, userID, &data.SetLogs[i])
 		if err != nil {
 			return nil, err
 		}
@@ -85,7 +86,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 		}
 	}
 	for i := range data.FoodPresets {
-		applied, err := upsertFoodPreset(ctx, tx, &data.FoodPresets[i])
+		applied, err := upsertFoodPreset(ctx, tx, userID, &data.FoodPresets[i])
 		if err != nil {
 			return nil, err
 		}
@@ -94,7 +95,7 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 		}
 	}
 	for i := range data.NutritionLogs {
-		applied, err := upsertNutritionLog(ctx, tx, &data.NutritionLogs[i])
+		applied, err := upsertNutritionLog(ctx, tx, userID, &data.NutritionLogs[i])
 		if err != nil {
 			return nil, err
 		}
@@ -111,28 +112,29 @@ func (s *Store) Push(ctx context.Context, data model.SyncPush) (map[string]int, 
 
 // FetchSince mengambil semua baris (termasuk tombstone deleted_at) dengan
 // updated_at > since dari ketujuh tabel sync, terurut updated_at ASC.
-func (s *Store) FetchSince(ctx context.Context, since time.Time) (model.SyncPush, error) {
+func (s *Store) FetchSince(ctx context.Context, userID string, since time.Time) (model.SyncPush, error) {
 	var out model.SyncPush
 	var err error
-	if out.Splits, err = s.fetchSplits(ctx, since); err != nil {
+	userID = model.NormalizeUUID(userID)
+	if out.Splits, err = s.fetchSplits(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
-	if out.WorkoutDays, err = s.fetchWorkoutDays(ctx, since); err != nil {
+	if out.WorkoutDays, err = s.fetchWorkoutDays(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
-	if out.Exercises, err = s.fetchExercises(ctx, since); err != nil {
+	if out.Exercises, err = s.fetchExercises(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
-	if out.WorkoutSessions, err = s.fetchWorkoutSessions(ctx, since); err != nil {
+	if out.WorkoutSessions, err = s.fetchWorkoutSessions(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
-	if out.SetLogs, err = s.fetchSetLogs(ctx, since); err != nil {
+	if out.SetLogs, err = s.fetchSetLogs(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
-	if out.FoodPresets, err = s.fetchFoodPresets(ctx, since); err != nil {
+	if out.FoodPresets, err = s.fetchFoodPresets(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
-	if out.NutritionLogs, err = s.fetchNutritionLogs(ctx, since); err != nil {
+	if out.NutritionLogs, err = s.fetchNutritionLogs(ctx, userID, since); err != nil {
 		return model.SyncPush{}, err
 	}
 	return out, nil
@@ -140,16 +142,21 @@ func (s *Store) FetchSince(ctx context.Context, since time.Time) (model.SyncPush
 
 // incomingWins memeriksa updated_at baris yang ada di server. Mengunci
 // barisnya (FOR UPDATE) di dalam transaksi push agar keputusan LWW tidak
-// balapan dengan push lain. Nama tabel hanya konstanta internal.
-func incomingWins(ctx context.Context, q querier, table, id string, incoming time.Time) (bool, error) {
+// balapan dengan push lain. Guard pada ON DUPLICATE KEY juga menolak ID milik
+// user lain bila ada push paralel. Nama tabel hanya konstanta internal.
+func incomingWins(ctx context.Context, q querier, table, id, userID string, incoming time.Time) (bool, error) {
+	var existingUserID string
 	var existing time.Time
-	query := fmt.Sprintf("SELECT updated_at FROM %s WHERE id = ? FOR UPDATE", table)
-	err := q.QueryRowContext(ctx, query, id).Scan(&existing)
+	query := fmt.Sprintf("SELECT user_id, updated_at FROM %s WHERE id = ? FOR UPDATE", table)
+	err := q.QueryRowContext(ctx, query, id).Scan(&existingUserID, &existing)
 	if errors.Is(err, sql.ErrNoRows) {
 		return true, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("cek updated_at %s %s: %w", table, id, err)
+	}
+	if existingUserID != userID {
+		return false, fmt.Errorf("%s %s dimiliki user lain", table, id)
 	}
 	return !incoming.Before(existing), nil
 }
@@ -166,27 +173,28 @@ func fixSyncTimestamps(created, updated *time.Time) {
 	}
 }
 
-func upsertSplit(ctx context.Context, q querier, row *model.Split) (bool, error) {
+func upsertSplit(ctx context.Context, q querier, userID string, row *model.Split) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	fixSyncTimestamps(&row.CreatedAt, &row.UpdatedAt)
 	metaArg, err := jsonArg(row.Meta, false)
 	if err != nil {
 		return false, fmt.Errorf("split %s meta: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "splits", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "splits", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	const query = `
-INSERT INTO splits (id, name, color, sort_order, is_active, notes, meta, created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO splits (id, user_id, name, color, sort_order, is_active, notes, meta, created_at, updated_at, deleted_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     name = VALUES(name), color = VALUES(color), sort_order = VALUES(sort_order),
     is_active = VALUES(is_active), notes = VALUES(notes), meta = VALUES(meta),
     created_at = VALUES(created_at), updated_at = VALUES(updated_at),
     deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, row.Name, strArg(row.Color), row.SortOrder, row.IsActive,
+		row.ID, userID, row.Name, strArg(row.Color), row.SortOrder, row.IsActive,
 		strArg(row.Notes), metaArg, row.CreatedAt, row.UpdatedAt, timeArg(row.DeletedAt),
 	)
 	if err != nil {
@@ -195,7 +203,7 @@ ON DUPLICATE KEY UPDATE
 	return true, nil
 }
 
-func upsertWorkoutDay(ctx context.Context, q querier, row *model.WorkoutDay) (bool, error) {
+func upsertWorkoutDay(ctx context.Context, q querier, userID string, row *model.WorkoutDay) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	row.SplitID = model.NormalizeUUID(row.SplitID)
 	fixSyncTimestamps(&row.CreatedAt, &row.UpdatedAt)
@@ -203,21 +211,22 @@ func upsertWorkoutDay(ctx context.Context, q querier, row *model.WorkoutDay) (bo
 	if err != nil {
 		return false, fmt.Errorf("workout_day %s meta: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "workout_days", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "workout_days", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	// Kolom active_day_of_week adalah GENERATED COLUMN; jangan diisi manual.
 	const query = `
-INSERT INTO workout_days (id, split_id, day_of_week, name, sort_order, meta, created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO workout_days (id, user_id, split_id, day_of_week, name, sort_order, meta, created_at, updated_at, deleted_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     split_id = VALUES(split_id), day_of_week = VALUES(day_of_week),
     name = VALUES(name), sort_order = VALUES(sort_order), meta = VALUES(meta),
     created_at = VALUES(created_at), updated_at = VALUES(updated_at),
     deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, row.SplitID, intArg(row.DayOfWeek), row.Name, row.SortOrder,
+		row.ID, userID, row.SplitID, intArg(row.DayOfWeek), row.Name, row.SortOrder,
 		metaArg, row.CreatedAt, row.UpdatedAt, timeArg(row.DeletedAt),
 	)
 	if err != nil {
@@ -226,28 +235,29 @@ ON DUPLICATE KEY UPDATE
 	return true, nil
 }
 
-func upsertExercise(ctx context.Context, q querier, row *model.Exercise) (bool, error) {
+func upsertExercise(ctx context.Context, q querier, userID string, row *model.Exercise) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	fixSyncTimestamps(&row.CreatedAt, &row.UpdatedAt)
 	metaArg, err := jsonArg(row.Meta, false)
 	if err != nil {
 		return false, fmt.Errorf("exercise %s meta: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "exercises", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "exercises", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	const query = `
-INSERT INTO exercises (id, name, muscle_group, equipment, instructions, sort_order, meta, created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO exercises (id, user_id, name, muscle_group, equipment, instructions, sort_order, meta, created_at, updated_at, deleted_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     name = VALUES(name), muscle_group = VALUES(muscle_group),
     equipment = VALUES(equipment), instructions = VALUES(instructions),
     sort_order = VALUES(sort_order), meta = VALUES(meta),
     created_at = VALUES(created_at), updated_at = VALUES(updated_at),
     deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, row.Name, row.MuscleGroup, strArg(row.Equipment),
+		row.ID, userID, row.Name, row.MuscleGroup, strArg(row.Equipment),
 		strArg(row.Instructions), row.SortOrder, metaArg,
 		row.CreatedAt, row.UpdatedAt, timeArg(row.DeletedAt),
 	)
@@ -257,7 +267,7 @@ ON DUPLICATE KEY UPDATE
 	return true, nil
 }
 
-func upsertWorkoutSession(ctx context.Context, q querier, row *model.WorkoutSession) (bool, error) {
+func upsertWorkoutSession(ctx context.Context, q querier, userID string, row *model.WorkoutSession) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	normalizeIDPtr(row.WorkoutDayID)
 	normalizeIDPtr(row.SplitID)
@@ -266,23 +276,24 @@ func upsertWorkoutSession(ctx context.Context, q querier, row *model.WorkoutSess
 	if err != nil {
 		return false, fmt.Errorf("workout_session %s meta: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "workout_sessions", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "workout_sessions", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	const query = `
 INSERT INTO workout_sessions
-    (id, workout_day_id, split_id, title, status, started_at, finished_at,
+    (id, user_id, workout_day_id, split_id, title, status, started_at, finished_at,
      duration_minutes, notes, meta, created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     workout_day_id = VALUES(workout_day_id), split_id = VALUES(split_id),
     title = VALUES(title), status = VALUES(status), started_at = VALUES(started_at),
     finished_at = VALUES(finished_at), duration_minutes = VALUES(duration_minutes),
     notes = VALUES(notes), meta = VALUES(meta), created_at = VALUES(created_at),
     updated_at = VALUES(updated_at), deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, strArg(row.WorkoutDayID), strArg(row.SplitID), strArg(row.Title),
+		row.ID, userID, strArg(row.WorkoutDayID), strArg(row.SplitID), strArg(row.Title),
 		row.Status, row.StartedAt, timeArg(row.FinishedAt), intArg(row.DurationMinutes),
 		strArg(row.Notes), metaArg, row.CreatedAt, row.UpdatedAt, timeArg(row.DeletedAt),
 	)
@@ -292,7 +303,7 @@ ON DUPLICATE KEY UPDATE
 	return true, nil
 }
 
-func upsertSetLog(ctx context.Context, q querier, row *model.SetLog) (bool, error) {
+func upsertSetLog(ctx context.Context, q querier, userID string, row *model.SetLog) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	row.WorkoutSessionID = model.NormalizeUUID(row.WorkoutSessionID)
 	row.ExerciseID = model.NormalizeUUID(row.ExerciseID)
@@ -301,17 +312,18 @@ func upsertSetLog(ctx context.Context, q querier, row *model.SetLog) (bool, erro
 	if err != nil {
 		return false, fmt.Errorf("set_log %s meta: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "set_logs", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "set_logs", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	// Kolom active_set_number adalah GENERATED COLUMN; jangan diisi manual.
 	const query = `
 INSERT INTO set_logs
-    (id, workout_session_id, exercise_id, set_number, reps, weight_kg, rpe,
+    (id, user_id, workout_session_id, exercise_id, set_number, reps, weight_kg, rpe,
      is_warmup, notes, performed_at, meta, created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     workout_session_id = VALUES(workout_session_id), exercise_id = VALUES(exercise_id),
     set_number = VALUES(set_number), reps = VALUES(reps), weight_kg = VALUES(weight_kg),
     rpe = VALUES(rpe), is_warmup = VALUES(is_warmup), notes = VALUES(notes),
@@ -319,7 +331,7 @@ ON DUPLICATE KEY UPDATE
     created_at = VALUES(created_at), updated_at = VALUES(updated_at),
     deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, row.WorkoutSessionID, row.ExerciseID, row.SetNumber,
+		row.ID, userID, row.WorkoutSessionID, row.ExerciseID, row.SetNumber,
 		intArg(row.Reps), floatArg(row.WeightKg), floatArg(row.RPE),
 		row.IsWarmup, strArg(row.Notes), timeArg(row.PerformedAt), metaArg,
 		row.CreatedAt, row.UpdatedAt, timeArg(row.DeletedAt),
@@ -330,23 +342,24 @@ ON DUPLICATE KEY UPDATE
 	return true, nil
 }
 
-func upsertFoodPreset(ctx context.Context, q querier, row *model.FoodPreset) (bool, error) {
+func upsertFoodPreset(ctx context.Context, q querier, userID string, row *model.FoodPreset) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	fixSyncTimestamps(&row.CreatedAt, &row.UpdatedAt)
 	metaArg, err := jsonArg(row.Meta, false)
 	if err != nil {
 		return false, fmt.Errorf("food_preset %s meta: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "food_presets", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "food_presets", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	const query = `
 INSERT INTO food_presets
-    (id, name, category, serving_gram, kalori_kkal, protein_g, karbohidrat_g,
+    (id, user_id, name, category, serving_gram, kalori_kkal, protein_g, karbohidrat_g,
      lemak_g, notes, meta, created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     name = VALUES(name), category = VALUES(category),
     serving_gram = VALUES(serving_gram), kalori_kkal = VALUES(kalori_kkal),
     protein_g = VALUES(protein_g), karbohidrat_g = VALUES(karbohidrat_g),
@@ -354,7 +367,7 @@ ON DUPLICATE KEY UPDATE
     created_at = VALUES(created_at), updated_at = VALUES(updated_at),
     deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, row.Name, strArg(row.Category), floatArg(row.ServingGram),
+		row.ID, userID, row.Name, strArg(row.Category), floatArg(row.ServingGram),
 		row.KaloriKkal, row.ProteinG, row.KarbohidratG, row.LemakG,
 		strArg(row.Notes), metaArg, row.CreatedAt, row.UpdatedAt, timeArg(row.DeletedAt),
 	)
@@ -364,7 +377,7 @@ ON DUPLICATE KEY UPDATE
 	return true, nil
 }
 
-func upsertNutritionLog(ctx context.Context, q querier, row *model.NutritionLog) (bool, error) {
+func upsertNutritionLog(ctx context.Context, q querier, userID string, row *model.NutritionLog) (bool, error) {
 	row.ID = model.NormalizeUUID(row.ID)
 	normalizeIDPtr(row.PresetID)
 	fixSyncTimestamps(&row.CreatedAt, &row.UpdatedAt)
@@ -376,17 +389,18 @@ func upsertNutritionLog(ctx context.Context, q querier, row *model.NutritionLog)
 	if err != nil {
 		return false, fmt.Errorf("nutrition_log %s photo_analysis: %w", row.ID, err)
 	}
-	win, err := incomingWins(ctx, q, "nutrition_logs", row.ID, row.UpdatedAt)
+	win, err := incomingWins(ctx, q, "nutrition_logs", row.ID, userID, row.UpdatedAt)
 	if err != nil || !win {
 		return win, err
 	}
 	const query = `
 INSERT INTO nutrition_logs
-    (id, logged_at, meal_type, food_name, estimasi_gram, kalori_kkal, protein_g,
+    (id, user_id, logged_at, meal_type, food_name, estimasi_gram, kalori_kkal, protein_g,
      karbohidrat_g, lemak_g, source, preset_id, photo_analysis, notes, meta,
      created_at, updated_at, deleted_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
+    id = IF(user_id = VALUES(user_id), id, NULL),
     logged_at = VALUES(logged_at), meal_type = VALUES(meal_type),
     food_name = VALUES(food_name), estimasi_gram = VALUES(estimasi_gram),
     kalori_kkal = VALUES(kalori_kkal), protein_g = VALUES(protein_g),
@@ -396,7 +410,7 @@ ON DUPLICATE KEY UPDATE
     meta = VALUES(meta), created_at = VALUES(created_at),
     updated_at = VALUES(updated_at), deleted_at = VALUES(deleted_at)`
 	_, err = q.ExecContext(ctx, query,
-		row.ID, row.LoggedAt, row.MealType, row.FoodName,
+		row.ID, userID, row.LoggedAt, row.MealType, row.FoodName,
 		floatArg(row.EstimasiGram), row.KaloriKkal, row.ProteinG,
 		row.KarbohidratG, row.LemakG, row.Source, strArg(row.PresetID),
 		photoArg, strArg(row.Notes), metaArg,
@@ -410,10 +424,10 @@ ON DUPLICATE KEY UPDATE
 
 // --- Fetch (pull) ----------------------------------------------------------
 
-func (s *Store) fetchSplits(ctx context.Context, since time.Time) ([]model.Split, error) {
+func (s *Store) fetchSplits(ctx context.Context, userID string, since time.Time) ([]model.Split, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, name, color, sort_order, is_active, notes, meta, created_at, updated_at, deleted_at
-		 FROM splits WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM splits WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch splits: %w", err)
 	}
@@ -440,10 +454,10 @@ func (s *Store) fetchSplits(ctx context.Context, since time.Time) ([]model.Split
 	return out, nil
 }
 
-func (s *Store) fetchWorkoutDays(ctx context.Context, since time.Time) ([]model.WorkoutDay, error) {
+func (s *Store) fetchWorkoutDays(ctx context.Context, userID string, since time.Time) ([]model.WorkoutDay, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, split_id, day_of_week, name, sort_order, meta, created_at, updated_at, deleted_at
-		 FROM workout_days WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM workout_days WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch workout_days: %w", err)
 	}
@@ -467,10 +481,10 @@ func (s *Store) fetchWorkoutDays(ctx context.Context, since time.Time) ([]model.
 	return out, nil
 }
 
-func (s *Store) fetchExercises(ctx context.Context, since time.Time) ([]model.Exercise, error) {
+func (s *Store) fetchExercises(ctx context.Context, userID string, since time.Time) ([]model.Exercise, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, name, muscle_group, equipment, instructions, sort_order, meta, created_at, updated_at, deleted_at
-		 FROM exercises WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM exercises WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch exercises: %w", err)
 	}
@@ -495,11 +509,11 @@ func (s *Store) fetchExercises(ctx context.Context, since time.Time) ([]model.Ex
 	return out, nil
 }
 
-func (s *Store) fetchWorkoutSessions(ctx context.Context, since time.Time) ([]model.WorkoutSession, error) {
+func (s *Store) fetchWorkoutSessions(ctx context.Context, userID string, since time.Time) ([]model.WorkoutSession, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, workout_day_id, split_id, title, status, started_at, finished_at,
 		        duration_minutes, notes, meta, created_at, updated_at, deleted_at
-		 FROM workout_sessions WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM workout_sessions WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch workout_sessions: %w", err)
 	}
@@ -529,11 +543,11 @@ func (s *Store) fetchWorkoutSessions(ctx context.Context, since time.Time) ([]mo
 	return out, nil
 }
 
-func (s *Store) fetchSetLogs(ctx context.Context, since time.Time) ([]model.SetLog, error) {
+func (s *Store) fetchSetLogs(ctx context.Context, userID string, since time.Time) ([]model.SetLog, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, workout_session_id, exercise_id, set_number, reps, weight_kg, rpe,
 		        is_warmup, notes, performed_at, meta, created_at, updated_at, deleted_at
-		 FROM set_logs WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM set_logs WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch set_logs: %w", err)
 	}
@@ -566,11 +580,11 @@ func (s *Store) fetchSetLogs(ctx context.Context, since time.Time) ([]model.SetL
 	return out, nil
 }
 
-func (s *Store) fetchFoodPresets(ctx context.Context, since time.Time) ([]model.FoodPreset, error) {
+func (s *Store) fetchFoodPresets(ctx context.Context, userID string, since time.Time) ([]model.FoodPreset, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, name, category, serving_gram, kalori_kkal, protein_g, karbohidrat_g,
 		        lemak_g, notes, meta, created_at, updated_at, deleted_at
-		 FROM food_presets WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM food_presets WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch food_presets: %w", err)
 	}
@@ -598,12 +612,12 @@ func (s *Store) fetchFoodPresets(ctx context.Context, since time.Time) ([]model.
 	return out, nil
 }
 
-func (s *Store) fetchNutritionLogs(ctx context.Context, since time.Time) ([]model.NutritionLog, error) {
+func (s *Store) fetchNutritionLogs(ctx context.Context, userID string, since time.Time) ([]model.NutritionLog, error) {
 	rows, err := s.db.QueryContext(ctx,
 		`SELECT id, logged_at, meal_type, food_name, estimasi_gram, kalori_kkal, protein_g,
 		        karbohidrat_g, lemak_g, source, preset_id, photo_analysis, notes, meta,
 		        created_at, updated_at, deleted_at
-		 FROM nutrition_logs WHERE updated_at > ? ORDER BY updated_at ASC, id ASC`, since)
+		 FROM nutrition_logs WHERE user_id = ? AND updated_at > ? ORDER BY updated_at ASC, id ASC`, userID, since)
 	if err != nil {
 		return nil, fmt.Errorf("fetch nutrition_logs: %w", err)
 	}

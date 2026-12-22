@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"gymrat/internal/middleware"
 	"gymrat/internal/model"
 )
 
@@ -21,8 +22,8 @@ const maxSyncBodyBytes = 32 << 20 // 32 MB
 
 // SyncStore adalah kebutuhan handler dari repository.
 type SyncStore interface {
-	Push(ctx context.Context, data model.SyncPush) (map[string]int, error)
-	FetchSince(ctx context.Context, since time.Time) (model.SyncPush, error)
+	Push(ctx context.Context, userID string, data model.SyncPush) (map[string]int, error)
+	FetchSince(ctx context.Context, userID string, since time.Time) (model.SyncPush, error)
 }
 
 type SyncHandler struct {
@@ -42,6 +43,11 @@ func NewSyncHandler(store SyncStore, logger *slog.Logger) *SyncHandler {
 // Last-Writer-Wins per id berdasarkan updated_at; baris yang kalah tidak
 // diterapkan dan tidak dihitung pada field "accepted" respons.
 func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
+	session, ok := middleware.SessionFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Sesi login tidak ditemukan.")
+		return
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxSyncBodyBytes)
 
 	var req model.SyncPush
@@ -59,7 +65,7 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	counts, err := h.store.Push(r.Context(), req)
+	counts, err := h.store.Push(r.Context(), session.UserID, req)
 	if err != nil {
 		h.logger.Error("sync push failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Sync gagal di server. Data kamu tetap aman di HP; coba lagi nanti.")
@@ -77,6 +83,11 @@ func (h *SyncHandler) Push(w http.ResponseWriter, r *http.Request) {
 // sebagai watermark yang disimpan client untuk pull berikutnya.
 // Tanpa parameter since, seluruh data dikembalikan (sync pertama).
 func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
+	session, ok := middleware.SessionFromContext(r.Context())
+	if !ok {
+		writeError(w, http.StatusUnauthorized, "unauthorized", "Sesi login tidak ditemukan.")
+		return
+	}
 	since := time.Unix(0, 0).UTC()
 	if raw := strings.TrimSpace(r.URL.Query().Get("since")); raw != "" {
 		parsed, err := time.Parse(time.RFC3339Nano, raw)
@@ -87,7 +98,7 @@ func (h *SyncHandler) Pull(w http.ResponseWriter, r *http.Request) {
 		since = parsed.UTC()
 	}
 
-	data, err := h.store.FetchSince(r.Context(), since)
+	data, err := h.store.FetchSince(r.Context(), session.UserID, since)
 	if err != nil {
 		h.logger.Error("sync pull failed", "error", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "Gagal mengambil data sync dari server.")

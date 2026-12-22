@@ -51,7 +51,7 @@ func run() error {
 	// --- Wiring service & handler -------------------------------------------
 	authSvc := service.NewAuthService(
 		service.NewGoogleIDTokenValidator(cfg.GoogleClientID),
-		store, cfg.AllowedEmail, cfg.SessionTTL)
+		store, cfg.SessionTTL)
 	geminiSvc := service.NewGeminiService(cfg.GeminiAPIKey, cfg.GeminiModel, cfg.GeminiTimeout)
 
 	authHandler := handler.NewAuthHandler(authSvc, logger)

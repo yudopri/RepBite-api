@@ -9,7 +9,7 @@
 # Alur (semua tahap kritis bersifat atomik / bisa diulang):
 #   1. Salin source terbaru ke /opt/gymrat (bila dijalankan dari folder lain)
 #   2. go vet + build binary baru ke file sementara  (server lama belum mati)
-#   3. Terapkan schema.sql ke MySQL (idempotent untuk 001_init)
+#   3. Terapkan schema.sql dan migrasi database yang belum tercatat
 #   4. Pasang unit systemd + konfigurasi Nginx, uji nginx -t
 #   5. Backup binary lama ke backups/, lalu ganti binary secara atomik (mv)
 #   6. Restart service dan tunggu GET /health di 127.0.0.1:8080
@@ -28,6 +28,7 @@ SKIP_TLS="${SKIP_TLS:-0}"
 REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$APP_DIR/.env"
 BACKUP_FILE=""
+MIGRATION_APPLIED_THIS_DEPLOY=0
 
 log()  { printf '\n==> %s\n' "$*"; }
 warn() { printf 'WARNING: %s\n' "$*" >&2; }
@@ -67,7 +68,7 @@ prepare_env_file() {
         cp "$APP_DIR/.env.example" "$ENV_FILE"
         chmod 0600 "$ENV_FILE"
         chown "$APP_USER:$APP_USER" "$ENV_FILE" 2>/dev/null || true
-        die "Isi dulu rahasia di $ENV_FILE (MYSQL_DSN, GOOGLE_CLIENT_ID, ALLOWED_EMAIL, GEMINI_API_KEY), lalu jalankan deploy lagi."
+        die "Isi dulu rahasia di $ENV_FILE (MYSQL_DSN, GOOGLE_CLIENT_ID, GEMINI_API_KEY), lalu jalankan deploy lagi."
     fi
     chmod 0600 "$ENV_FILE"
     chown "$APP_USER:$APP_USER" "$ENV_FILE" 2>/dev/null || true
@@ -75,7 +76,7 @@ prepare_env_file() {
 
 check_env_complete() {
     local key value missing=""
-    for key in MYSQL_DSN GOOGLE_CLIENT_ID ALLOWED_EMAIL GEMINI_API_KEY; do
+    for key in MYSQL_DSN GOOGLE_CLIENT_ID GEMINI_API_KEY; do
         value="$(get_env_value "$ENV_FILE" "$key")"
         case "$value" in
             ""|*ganti*|email-kamu@gmail.com)
@@ -122,6 +123,19 @@ migrate_database() {
     db="$(get_env_value "$ENV_FILE" MYSQL_DB)";     db="${db:-gymrat}"
     log "Terapkan schema.sql ke MySQL ($db di $host:$port)"
     MYSQL_PWD="$MIGRATE_PASSWORD" mysql -h "$host" -P "$port" -u "$user" "$db" < "$APP_DIR/schema.sql"
+    local applied
+    applied="$(MYSQL_PWD="$MIGRATE_PASSWORD" mysql -N -B -h "$host" -P "$port" -u "$user" "$db" \
+        -e "SELECT COUNT(*) FROM schema_migrations WHERE version = '002_user_data_ownership'")"
+    if [ "$applied" != "1" ]; then
+        if systemctl is-active --quiet gymrat; then
+            log "Menghentikan gymrat selama migrasi ownership"
+            systemctl stop gymrat
+        fi
+        log "Terapkan migrasi 002_user_data_ownership"
+        MYSQL_PWD="$MIGRATE_PASSWORD" mysql -h "$host" -P "$port" -u "$user" "$db" \
+            < "$APP_DIR/migrations/002_user_data_ownership.sql"
+        MIGRATION_APPLIED_THIS_DEPLOY=1
+    fi
 }
 
 install_configs() {
@@ -183,6 +197,11 @@ health_ok() {
 }
 
 rollback_on_failure() {
+    if [ "$MIGRATION_APPLIED_THIS_DEPLOY" = "1" ]; then
+        warn "Skema ownership sudah dimigrasikan; binary lama tidak aman untuk dijalankan. Servis dibiarkan berhenti untuk pemeriksaan manual."
+        systemctl stop gymrat
+        return 1
+    fi
     warn "Deploy gagal pada health-check. Mencoba rollback otomatis..."
     journalctl -u gymrat -n 50 --no-pager >&2 || true
     if [ -n "$BACKUP_FILE" ] && [ -f "$BACKUP_FILE" ]; then

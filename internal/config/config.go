@@ -32,9 +32,8 @@ type Config struct {
 	DBMaxIdleConns    int
 	DBConnMaxLifetime time.Duration
 
-	// Autentikasi Google + whitelist
+	// Autentikasi Google
 	GoogleClientID string
-	AllowedEmail   string // selalu disimpan lowercase
 	SessionTTL     time.Duration
 
 	// Google Gemini Developer API
@@ -81,7 +80,6 @@ func Load() (*Config, error) {
 	}
 
 	cfg.GoogleClientID = getString("GOOGLE_CLIENT_ID", "")
-	cfg.AllowedEmail = strings.ToLower(strings.TrimSpace(getString("ALLOWED_EMAIL", "")))
 	sessionDays, err := getInt("SESSION_TTL_DAYS", 7)
 	if err != nil {
 		return nil, fmt.Errorf("SESSION_TTL_DAYS: %w", err)
@@ -119,17 +117,11 @@ func Load() (*Config, error) {
 	if cfg.GoogleClientID == "" {
 		missing = append(missing, "GOOGLE_CLIENT_ID")
 	}
-	if cfg.AllowedEmail == "" {
-		missing = append(missing, "ALLOWED_EMAIL")
-	}
 	if cfg.GeminiAPIKey == "" {
 		missing = append(missing, "GEMINI_API_KEY")
 	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("environment variable wajib belum diisi: %s", strings.Join(missing, ", "))
-	}
-	if !strings.Contains(cfg.AllowedEmail, "@") {
-		return nil, fmt.Errorf("ALLOWED_EMAIL tidak terlihat seperti email: %q", cfg.AllowedEmail)
 	}
 	port, err := strconv.Atoi(cfg.Port)
 	if err != nil || port < 1 || port > 65535 {

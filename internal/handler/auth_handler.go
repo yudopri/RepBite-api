@@ -30,7 +30,7 @@ func NewAuthHandler(auth AuthService, logger *slog.Logger) *AuthHandler {
 //
 // Body:   {"id_token":"..."}
 // Sukses: 200 {"session_token":"...","expires_at":"..."}
-// Token Google tidak valid -> 401. Email di luar ALLOWED_EMAIL -> 403.
+// Token Google tidak valid atau email belum diverifikasi -> 401.
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 8<<10)
 
@@ -47,9 +47,6 @@ func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {
 
 	resp, err := h.auth.Login(r.Context(), idToken, r.UserAgent(), clientIP(r))
 	switch {
-	case errors.Is(err, service.ErrEmailNotAllowed):
-		writeError(w, http.StatusForbidden, "email_not_allowed", "Email Google ini tidak diizinkan masuk.")
-		return
 	case errors.Is(err, service.ErrInvalidIDToken):
 		writeError(w, http.StatusUnauthorized, "invalid_token", "Google ID token tidak valid atau sudah kedaluwarsa.")
 		return

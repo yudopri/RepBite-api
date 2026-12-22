@@ -1,6 +1,6 @@
 # Gym & Nutrition Tracker — Backend (Go)
 
-REST API personal untuk aplikasi mobile **Gym & Nutrition Tracker**, di-deploy di
+REST API multi-user untuk aplikasi mobile **Gym & Nutrition Tracker**, di-deploy di
 Ubuntu VPS di belakang Nginx + MySQL 8.0. Status pengerjaan bertahap:
 
 - [x] **Bagian 1** — Struktur proyek, `schema.sql`, `.env.example`, Nginx + systemd
@@ -14,8 +14,9 @@ Ubuntu VPS di belakang Nginx + MySQL 8.0. Status pengerjaan bertahap:
 | Bahasa & router | Go 1.22+, `net/http` stdlib `ServeMux` (metode + pola path Go 1.22) — tanpa framework |
 | Database | MySQL 8.0.16+ via `github.com/go-sql-driver/mysql` + `database/sql` (pool `sql.DB`) |
 | Auth Google | `google.golang.org/api/idtoken` — `idtoken.Validate(ctx, token, GOOGLE_CLIENT_ID)` |
-| Whitelist | Email hasil validasi harus **persis sama** dengan `ALLOWED_EMAIL`, selain itu `403` |
+| Pendaftaran | Google ID token dengan email terverifikasi; akun dibuat otomatis saat login pertama |
 | Session | Token acak 32-byte hex; di DB disimpan **hash SHA-256**-nya (`user_sessions.token_hash`); sliding 7 hari |
+| Kepemilikan data | Semua tabel sync dan hasil analisis foto dibatasi ke `user_id` dari sesi login |
 | AI foto | Gemini Developer API free tier via REST `net/http`, model `gemini-3.8-flash` |
 | Batas foto | 2 MB (`http.MaxBytesReader` di Go **dan** `client_max_body_size 2m` di Nginx) |
 | Rate limit AI | In-memory **20 request/hari** per sesi di Go + zona `gymrat_gemini` di Nginx |
@@ -30,7 +31,7 @@ be-gymrat/
 ├── Makefile                     # build / run / tidy / vet / migrate-up
 ├── README.md
 ├── go.mod                       # module gymrat (go 1.22); go.sum dibuat `go mod tidy`
-├── schema.sql                   # skema lengkap — untuk `mysql ... < schema.sql` sekali pasang di VPS
+├── schema.sql                   # skema dasar — migration 002 menambah ownership per user
 ├── cmd/
 │   └── server/                  # main.go: wiring + routing + graceful shutdown
 ├── internal/
@@ -41,7 +42,8 @@ be-gymrat/
 │   ├── repository/mysql/        # db.go, user_repository.go, sync_repository.go, nutrition_repository.go
 │   └── service/                 # auth_service.go (Google ID token), gemini_service.go (REST Gemini)
 ├── migrations/
-│   └── 001_init.sql             # sama persis dengan schema.sql (titik awal migrasi berurutan)
+│   ├── 001_init.sql             # skema dasar
+│   └── 002_user_data_ownership.sql # backfill data lama + isolasi data per user
 ├── deploy/
 │   ├── nginx/
 │   │   ├── 00-rate-limit.conf   # WAJIB di http{}: limit_req_zone + limit_conn_zone
@@ -61,9 +63,21 @@ be-gymrat/
 Tabel: `users`, `user_sessions`, `splits`, `workout_days`, `exercises`,
 `workout_sessions`, `set_logs`, `food_presets`, `nutrition_logs`.
 
+Migration `002_user_data_ownership.sql` menambahkan `user_id` ke seluruh tabel
+data, membatasi relasi antarbaris ke akun yang sama, dan mengaitkan data lama
+dengan akun Google yang paling baru login (akun yang sebelumnya diizinkan).
+Ambil backup database sebelum deploy migration ini. Skrip deploy menerapkan
+migrasi satu kali melalui tabel `schema_migrations`.
+`ALLOWED_EMAIL` tidak lagi dibaca; jika masih ada di `.env` lama, boleh dihapus
+setelah migration selesai.
+Pada deploy pertama yang menjalankan migrasi ini, layanan dihentikan sementara.
+Jika pemeriksaan pasca-deploy gagal, deploy tidak akan mengaktifkan binary lama
+karena binary tersebut belum memisahkan data per user.
+
 Konvensi sync di semua tabel data:
 
 - `id` UUID teks `CHAR(36)` dibuat client (SQLite HP), dinormalkan lowercase oleh aplikasi Go — kunci UPSERT.
+- `user_id` diisi backend dari sesi login (tidak dipercaya dari payload client); push, pull, dan relasi foreign key dibatasi ke user yang sama.
 - `updated_at` `DATETIME(6)` UTC dari client; push hanya menang bila `>=` milik server (Last-Writer-Wins).
 - `deleted_at` = tombstone soft-delete agar pull bisa memberi tahu HP untuk ikut menghapus.
 - `meta JSON` menampung field aplikasi yang belum dimodelkan kolom.
@@ -76,7 +90,7 @@ Detail lengkap + alasan tiap keputusan ada sebagai komentar di dalam `schema.sql
 
 | Method | Endpoint | Auth | Keterangan |
 |---|---|---|---|
-| POST | `/api/auth/google` | — | Body `{"id_token":"..."}` → `{"session_token":"...","expires_at":"...","user":{"id":"...","email":"...","name":"...","picture_url":"..."}}`; email di luar whitelist → `403` |
+| POST | `/api/auth/google` | — | Body `{"id_token":"..."}` → `{"session_token":"...","expires_at":"...","user":{"id":"...","email":"...","name":"...","picture_url":"..."}}`; akun Google dengan email terverifikasi dibuat otomatis |
 | POST | `/api/sync/push` | Bearer | Batch UPSERT `splits, workout_days, exercises, workout_sessions, set_logs, food_presets, nutrition_logs` |
 | GET | `/api/sync/pull?since=<ISO8601>` | Bearer | Semua baris dengan `updated_at > since` (termasuk tombstone) |
 | POST | `/api/nutrition/analyze-photo` | Bearer | `multipart/form-data` field `image` ≤2 MB → Gemini JSON → simpan `nutrition_logs` → kembalikan JSON |
@@ -95,14 +109,14 @@ dijalankan dari folder lain; `.env` di server tidak pernah ditimpa).
 | Skrip | Kapan | Isi |
 |---|---|---|
 | `scripts/bootstrap-vps.sh` | Sekali di VPS baru | Install nginx/MySQL/certbot/ufw + Go ≥1.22 (tarball resmi terverifikasi SHA-256), user `gymrat`, database+user MySQL (bind localhost), firewall SSH+Nginx saja, sertifikat Let's Encrypt, server block HTTPS |
-| `scripts/deploy.sh` | Setiap update kode | `go vet` + build binary sementara → migrate `schema.sql` → pasang systemd+Nginx (`nginx -t`) → backup binary lama → ganti atomik (`mv`) → restart → health-check; gagal = rollback otomatis |
+| `scripts/deploy.sh` | Setiap update kode | `go vet` + build binary sementara → migrate `schema.sql` dan migrasi belum tercatat → pasang systemd+Nginx (`nginx -t`) → backup binary lama → ganti atomik (`mv`) → restart → health-check; gagal = rollback otomatis |
 | `scripts/rollback.sh` | Rollback manual | Pasang binary backup terbaru (atau path tertentu), restart, health-check |
 | `scripts/backup-db.sh` | Harian via cron | `mysqldump` gzip terverifikasi ke `backups/db/` (600), retensi 7 hari |
 
 ```bash
 # Pertama kali (DNS domain harus sudah menunjuk ke VPS):
 sudo DEPLOY_DOMAIN=gym.example.com CERTBOT_EMAIL=email-kamu@domain.com bash scripts/bootstrap-vps.sh
-nano /opt/gymrat/.env   # isi GOOGLE_CLIENT_ID, ALLOWED_EMAIL, GEMINI_API_KEY (DB password sudah terisi bootstrap)
+nano /opt/gymrat/.env   # isi GOOGLE_CLIENT_ID, GEMINI_API_KEY (DB password sudah terisi bootstrap)
 sudo bash scripts/deploy.sh
 curl https://gym.example.com/health
 
@@ -135,11 +149,12 @@ sudo mysql -u root -p
 #   CREATE USER 'gymrat'@'127.0.0.1' IDENTIFIED BY 'password-kuat';
 #   GRANT ALL PRIVILEGES ON gymrat.* TO 'gymrat'@'127.0.0.1';
 #   FLUSH PRIVILEGES;
-# Lalu terapkan skema (password diminta interaktif):
+# Terapkan skema dasar dan migrasi ownership (password diminta interaktif):
 mysql -h127.0.0.1 -ugymrat -p gymrat < schema.sql
+mysql -h127.0.0.1 -ugymrat -p gymrat < migrations/002_user_data_ownership.sql
 
 # 2. Environment aplikasi
-cp .env.example .env && chmod 600 .env   # isi GOOGLE_CLIENT_ID, ALLOWED_EMAIL, GEMINI_API_KEY
+cp .env.example .env && chmod 600 .env   # isi GOOGLE_CLIENT_ID, GEMINI_API_KEY
 
 # 3. Nginx (rate-limit di http{} lalu server block)
 sudo cp deploy/nginx/00-rate-limit.conf /etc/nginx/conf.d/00-gymrat-rate-limit.conf
@@ -156,8 +171,8 @@ sudo certbot --nginx -d gym.example.com   # ganti dengan domain asli
 
 ```bash
 go mod tidy   # generate go.sum + dependensi indirect (mysql driver, google api)
-cp .env.example .env   # isi MYSQL_DSN, GOOGLE_CLIENT_ID, ALLOWED_EMAIL, GEMINI_API_KEY
-make migrate-up        # terapkan schema.sql ke MySQL (password diminta interaktif)
+cp .env.example .env   # isi MYSQL_DSN, GOOGLE_CLIENT_ID, GEMINI_API_KEY
+make migrate-up        # terapkan schema.sql + migrasi ownership (password diminta interaktif)
 make run               # development lokal (development membaca .env di folder ini)
 make build             # binary statis production di bin/gymrat-server
 ```

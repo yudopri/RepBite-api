@@ -1,6 +1,6 @@
 -- ============================================================================
 -- Gym & Nutrition Tracker - MySQL Schema (Bagian 1, revisi MySQL)
--- Target : MySQL 8.0.16+ di Ubuntu VPS (single-user / personal app)
+-- Target : MySQL 8.0.16+ di Ubuntu VPS
 --          (butuh CHECK yang benar-benar ditegakkan 8.0.16+, expression
 --           default, dan generated column; belum terverifikasi di MariaDB)
 -- Driver : github.com/go-sql-driver/mysql via database/sql (lihat .env.example)
@@ -42,12 +42,12 @@
 -- ============================================================================
 
 -- ============================================================================
--- 1. users + user_sessions  (Autentikasi Google + Email Whitelist)
+-- 1. users + user_sessions  (Autentikasi Google)
 -- ============================================================================
 
 CREATE TABLE IF NOT EXISTS users (
     id            CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT (UUID()),
-    email         VARCHAR(320) NOT NULL,              -- disimpan lowercase oleh aplikasi, == ALLOWED_EMAIL
+    email         VARCHAR(320) NOT NULL,              -- email Google terverifikasi, lowercase
     google_sub    VARCHAR(255) NULL,                  -- claim "sub" dari Google ID token
     display_name  VARCHAR(255) NULL,
     avatar_url    VARCHAR(2048) NULL,
@@ -58,12 +58,12 @@ CREATE TABLE IF NOT EXISTS users (
     UNIQUE KEY uq_users_email (email),
     UNIQUE KEY uq_users_google_sub (google_sub)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci
-  COMMENT='Identitas dari Google Sign-In. Aplikasi personal: hanya email di ALLOWED_EMAIL yang boleh login (dicek di handler).';
+  COMMENT='Identitas Google Sign-In. Akun dibuat saat login pertama.';
 
 CREATE TABLE IF NOT EXISTS user_sessions (
     id           CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL DEFAULT (UUID()),
     user_id      CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    email        VARCHAR(320) NOT NULL,               -- denormalisasi utk query whitelist/debug cepat
+    email        VARCHAR(320) NOT NULL,               -- email akun saat sesi dibuat
     -- KEPUTUSAN KEAMANAN: token plaintext TIDAK disimpan.
     -- Yang disimpan = SHA-256(session_token) hex 64 char. session_token asli
     -- (32-byte random, hex 64 char) hanya pernah ada di respons login + HP.
@@ -255,3 +255,11 @@ CREATE TABLE IF NOT EXISTS nutrition_logs (
 --   INSERT IGNORE INTO splits (id, name, sort_order) VALUES
 --     ('11111111-1111-1111-1111-111111111111', 'Push / Pull / Legs', 0);
 -- ============================================================================
+
+-- Versi migrasi skema yang telah diterapkan; migrations/002_user_data_ownership.sql
+-- mengisi owner data lama dan menambahkan isolasi data per user.
+CREATE TABLE IF NOT EXISTS schema_migrations (
+    version    VARCHAR(100) NOT NULL,
+    applied_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    PRIMARY KEY (version)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;

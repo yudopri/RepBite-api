@@ -22,9 +22,12 @@ vet: ## Static check
 test: ## Jalankan unit test
 	go test ./...
 
-migrate-up: ## Terapkan schema awal ke MySQL via MYSQL_* di .env (password diminta interaktif)
-	@echo "Menjalankan schema.sql ke MySQL..."
-	@set -a; [ -f .env ] && . ./.env; mysql -h $${MYSQL_HOST:-127.0.0.1} -P $${MYSQL_PORT:-3306} -u $${MYSQL_USER:-gymrat} -p $${MYSQL_DB:-gymrat} < schema.sql
+migrate-up: ## Terapkan schema dan migrasi yang belum tercatat ke MySQL via .env
+	@set -e; if [ -f .env ]; then set -a; . ./.env; set +a; fi; \
+	mysql -h $${MYSQL_HOST:-127.0.0.1} -P $${MYSQL_PORT:-3306} -u $${MYSQL_USER:-gymrat} -p $${MYSQL_DB:-gymrat} < schema.sql; \
+	if ! mysql -N -B -h $${MYSQL_HOST:-127.0.0.1} -P $${MYSQL_PORT:-3306} -u $${MYSQL_USER:-gymrat} -p $${MYSQL_DB:-gymrat} -e "SELECT COUNT(*) FROM schema_migrations WHERE version = '002_user_data_ownership'" | grep -qx 1; then \
+		mysql -h $${MYSQL_HOST:-127.0.0.1} -P $${MYSQL_PORT:-3306} -u $${MYSQL_USER:-gymrat} -p $${MYSQL_DB:-gymrat} < migrations/002_user_data_ownership.sql; \
+	fi
 
 clean: ## Hapus hasil build
 	rm -rf $(BIN_DIR)

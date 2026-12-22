@@ -311,8 +311,8 @@ print_next_steps() {
 
 ==> Bootstrap selesai. Langkah berikutnya:
   1. Isi rahasia asli di $APP_DIR/.env (chmod 600, pemilik $APP_USER):
-       GOOGLE_CLIENT_ID, ALLOWED_EMAIL, GEMINI_API_KEY
-     Cek dengan: grep -E '^(GOOGLE_CLIENT_ID|ALLOWED_EMAIL|GEMINI_API_KEY)=' $APP_DIR/.env
+       GOOGLE_CLIENT_ID, GEMINI_API_KEY
+     Cek dengan: grep -E '^(GOOGLE_CLIENT_ID|GEMINI_API_KEY)=' $APP_DIR/.env
   2. Jalankan deploy pertama:
        sudo bash $APP_DIR/scripts/deploy.sh
   3. Cek aplikasi:
